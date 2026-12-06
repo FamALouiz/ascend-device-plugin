@@ -122,26 +122,24 @@ func (ps *PluginServer) buildContainerAllocateResponse(pod *v1.Pod, ctrName stri
 }
 
 // popNextContainerDevices finds and erases the first non-empty containerDevices
-// from podSingleDev and returns the corresponding container name.
+// from podSingleDev and returns the corresponding container.
 // The annotation order is: init containers first, then regular containers.
-func (ps *PluginServer) popNextContainerDevices(pod *v1.Pod, podSingleDev device.PodSingleDevice) (device.ContainerDevices, string, error) {
+func (ps *PluginServer) popNextContainerDevices(pod *v1.Pod, podSingleDev device.PodSingleDevice) (device.ContainerDevices, *v1.Container, error) {
 	initCount := len(pod.Spec.InitContainers)
 	for i, ctrDevs := range podSingleDev {
 		if len(ctrDevs) > 0 {
 			podSingleDev[i] = device.ContainerDevices{}
-			var ctrName string
 			if i < initCount {
-				ctrName = pod.Spec.InitContainers[i].Name
-			} else {
-				regularIdx := i - initCount
-				if regularIdx < len(pod.Spec.Containers) {
-					ctrName = pod.Spec.Containers[regularIdx].Name
-				}
+				return ctrDevs, &pod.Spec.InitContainers[i], nil
 			}
-			return ctrDevs, ctrName, nil
+			regularIdx := i - initCount
+			if regularIdx < len(pod.Spec.Containers) {
+				return ctrDevs, &pod.Spec.Containers[regularIdx], nil
+			}
+			return nil, nil, fmt.Errorf("allocation index %d has no matching container", i)
 		}
 	}
-	return nil, "", fmt.Errorf("no pending device allocation found")
+	return nil, nil, fmt.Errorf("no pending device allocation found")
 }
 
 // decodeDeviceAnnotations decodes the pod's device allocation annotation

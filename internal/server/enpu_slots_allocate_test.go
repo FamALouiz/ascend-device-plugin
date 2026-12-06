@@ -55,7 +55,7 @@ func TestAllocateENPUSlotsFollowSelectedPhysicalDevice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	devices := device.EncodePodSingleDevice(device.PodSingleDevice{{cd(selected.UUID, testCommonWord, int32(memory), core)}})
+	devices := device.EncodePodSingleDevice(device.PodSingleDevice{{cd(selected.UUID, testCommonWord, memory, int64(core))}})
 	slots := make(map[int]bool)
 	var previous *v1.Pod
 	for i, requestedID := range []string{"die-a-3", "die-b-3"} {
@@ -69,6 +69,7 @@ func TestAllocateENPUSlotsFollowSelectedPhysicalDevice(t *testing.T) {
 		pod.UID = types.UID(fmt.Sprintf("pod-uid-%d", i))
 		pod.Annotations = map[string]string{
 			VNPUModeAnnotation:                    VNPUModeENPU,
+			util.AssignedNodeAnnotations:          ps.nodeName,
 			ps.toAllocDeviceAnno:                  devices,
 			ps.allocAnno:                          string(runtimeInfo),
 			util.BindTimeAnnotations:              "2024-01-01T00:00:00Z",

@@ -353,7 +353,7 @@ func TestSoftSliceCapacityRegistration(t *testing.T) {
 				t.Fatalf("registered physical devices = %d, want 2", len(registered))
 			}
 			for _, dev := range registered {
-				if dev.Count != int32(count) {
+				if dev.Count != int64(count) {
 					t.Fatalf("registered Count = %d, want %d", dev.Count, count)
 				}
 			}

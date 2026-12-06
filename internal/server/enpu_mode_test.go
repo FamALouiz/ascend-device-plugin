@@ -105,7 +105,7 @@ func TestAllocateENPUSingleDiePrerequisite(t *testing.T) {
 			memory := int64(16384)
 			core := int32(20)
 			resp, err := ps.buildContainerAllocateResponse(pod, "test",
-				device.ContainerDevices{{UUID: dev.UUID, Type: tc.commonWord, Usedmem: int32(memory), Usedcores: core}},
+				device.ContainerDevices{{UUID: dev.UUID, Type: tc.commonWord, Usedmem: memory, Usedcores: int64(core)}},
 				map[string]RuntimeInfo{dev.UUID: {UUID: dev.UUID, Memory: &memory, Core: &core}})
 			if queries != tc.wantQueries {
 				t.Fatalf("npu-smi queries=%d; want %d", queries, tc.wantQueries)

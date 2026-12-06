@@ -40,8 +40,10 @@ type VNPUConfig struct {
 	ChipName           string     `json:"chipName"`
 	ResourceName       string     `json:"resourceName"`
 	ResourceMemoryName string     `json:"resourceMemoryName"`
+	ResourceCoreName   string     `json:"resourceCoreName"`
 	MemoryAllocatable  int64      `json:"memoryAllocatable"`
 	MemoryCapacity     int64      `json:"memoryCapacity"`
+	MemoryFactor       int64      `json:"memoryFactor"`
 	AICore             int32      `json:"aiCore"`
 	AICPU              int32      `json:"aiCPU"`
 	Templates          []Template `json:"templates"`

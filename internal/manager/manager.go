@@ -17,6 +17,7 @@
 package manager
 
 import (
+	"flag"
 	"fmt"
 	"sort"
 	"strings"
@@ -26,7 +27,10 @@ import (
 	"ascend-common/devmanager/common"
 	"ascend-common/devmanager/dcmi"
 
+	"github.com/Project-HAMi/HAMi/pkg/device"
+	"github.com/Project-HAMi/HAMi/pkg/device/ascend"
 	"github.com/Project-HAMi/ascend-device-plugin/internal"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/klog/v2"
 )
 
@@ -60,6 +64,7 @@ type VirtualDevice struct {
 type Manager interface {
 	CommonWord() string
 	ResourceName() string
+	GenerateResourceRequests(container *corev1.Container) (device.ContainerDeviceRequest, error)
 	VDeviceCount() int
 	UpdateDevice() error
 	GetDevices() []*Device
@@ -73,13 +78,30 @@ type Manager interface {
 }
 
 type AscendManager struct {
-	mu           sync.RWMutex
-	mgr          devmanager.DeviceInterface
-	v2Mgr        *ascend950DTManager
-	config       internal.VNPUConfig
-	globalConfig internal.Config
-	devs         []*Device
-	nodeConfig   *internal.NodeConfig
+	mu               sync.RWMutex
+	requestMu        sync.Mutex
+	mgr              devmanager.DeviceInterface
+	v2Mgr            *ascend950DTManager
+	config           internal.VNPUConfig
+	globalConfig     internal.Config
+	requestGenerator *ascend.Devices
+	devs             []*Device
+	nodeConfig       *internal.NodeConfig
+}
+
+var (
+	enableAscendRequestsOnce sync.Once
+	enableAscendRequestsErr  error
+	ascendRequestInitMu      sync.Mutex
+)
+
+func enableHAMiAscendRequests() error {
+	enableAscendRequestsOnce.Do(func() {
+		fs := flag.NewFlagSet("ascend-request-generator", flag.ContinueOnError)
+		ascend.ParseConfig(fs)
+		enableAscendRequestsErr = fs.Set("enable-ascend", "true")
+	})
+	return enableAscendRequestsErr
 }
 
 func NewAscendManager() (*AscendManager, error) {
@@ -206,6 +228,54 @@ func (am *AscendManager) CommonWord() string {
 
 func (am *AscendManager) ResourceName() string {
 	return am.config.ResourceName
+}
+
+func (am *AscendManager) GenerateResourceRequests(container *corev1.Container) (device.ContainerDeviceRequest, error) {
+	if container == nil {
+		return device.ContainerDeviceRequest{}, fmt.Errorf("container is nil")
+	}
+
+	am.requestMu.Lock()
+	generator := am.requestGenerator
+	if generator == nil {
+		mode, err := am.vnpuMode()
+		if err != nil {
+			am.requestMu.Unlock()
+			return device.ContainerDeviceRequest{}, fmt.Errorf("resolve allocation mode for request validation: %w", err)
+		}
+		ascendRequestInitMu.Lock()
+		err = enableHAMiAscendRequests()
+		if err == nil {
+			devices := ascend.InitDevices(ascend.VNPUs{
+				HamiVnpuMode: mode,
+				Configs: []ascend.VNPUConfig{{
+					CommonWord:         am.config.CommonWord,
+					ResourceName:       am.config.ResourceName,
+					ResourceMemoryName: am.config.ResourceMemoryName,
+					ResourceCoreName:   am.config.ResourceCoreName,
+					MemoryFactor:       am.config.MemoryFactor,
+				}},
+			})
+			if len(devices) != 1 {
+				err = fmt.Errorf("HAMi Ascend request generator initialized %d devices, want 1", len(devices))
+			} else {
+				generator = devices[0]
+				am.requestGenerator = generator
+			}
+		}
+		ascendRequestInitMu.Unlock()
+		if err != nil {
+			am.requestMu.Unlock()
+			return device.ContainerDeviceRequest{}, fmt.Errorf("initialize HAMi Ascend request generator: %w", err)
+		}
+	}
+	am.requestMu.Unlock()
+
+	request, err := generator.GenerateResourceRequests(container)
+	if err != nil {
+		return device.ContainerDeviceRequest{}, fmt.Errorf("generate Ascend resource request for container %s: %w", container.Name, err)
+	}
+	return request, nil
 }
 
 func (am *AscendManager) VDeviceCount() int {

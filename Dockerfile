@@ -6,7 +6,7 @@ FROM --platform=linux/arm64 ${ENPU_RUNTIME_IMAGE} AS enpu-runtime
 
 FROM $BASE_IMAGE AS build
 
-ARG GO_VERSION=1.26.2
+ARG GO_VERSION=1.27.4
 ARG TARGETARCH
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt update -y && apt install -y gcc make wget ca-certificates
