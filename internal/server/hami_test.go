@@ -1,6 +1,8 @@
 package server
 
 import (
+	"context"
+	"encoding/json"
 	"math"
 	"os"
 	"path/filepath"
@@ -10,6 +12,8 @@ import (
 	"testing"
 
 	"github.com/Project-HAMi/HAMi/pkg/device"
+	"github.com/Project-HAMi/HAMi/pkg/util"
+	"github.com/Project-HAMi/HAMi/pkg/util/client"
 	"github.com/Project-HAMi/ascend-device-plugin/internal/manager"
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -231,6 +235,101 @@ func TestHamiCoreAllocatePolicyPrecedence(t *testing.T) {
 }
 
 func hamiTestString(value string) *string { return &value }
+
+func TestHamiCoreAllocateValidatesContainerRequest(t *testing.T) {
+	tests := []struct {
+		name        string
+		allocation  device.ContainerDevice
+		request     device.ContainerDeviceRequest
+		runtimeInfo RuntimeInfo
+		wantErr     string
+	}{
+		{
+			name:        "allocation equals memory and core requests",
+			allocation:  device.ContainerDevice{UUID: "card-seven", Type: "Ascend910B3", Usedmem: 1024, Usedcores: 20},
+			request:     device.ContainerDeviceRequest{Memreq: 1024, Coresreq: 20},
+			runtimeInfo: RuntimeInfo{UUID: "card-seven", Memory: hamiTestInt64(1024), Core: hamiTestInt32(20)},
+		},
+		{
+			name:        "memory exceeds container request",
+			allocation:  device.ContainerDevice{UUID: "card-seven", Type: "Ascend910B3", Usedmem: 1025, Usedcores: 20},
+			request:     device.ContainerDeviceRequest{Memreq: 1024, Coresreq: 20},
+			runtimeInfo: RuntimeInfo{UUID: "card-seven", Memory: hamiTestInt64(1024), Core: hamiTestInt32(20)},
+			wantErr:     "allocated 1025 MB",
+		},
+		{
+			name:        "cores exceed container request",
+			allocation:  device.ContainerDevice{UUID: "card-seven", Type: "Ascend910B3", Usedmem: 1024, Usedcores: 21},
+			request:     device.ContainerDeviceRequest{Memreq: 1024, Coresreq: 20},
+			runtimeInfo: RuntimeInfo{UUID: "card-seven", Memory: hamiTestInt64(1024), Core: hamiTestInt32(21)},
+			wantErr:     "allocated 21%",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			const commonWord = "Ascend910B3"
+			toAllocAnno := "hami.io/Ascend910B3-devices-to-allocate"
+			allocAnno := "huawei.com/Ascend910B3"
+			encoded := device.EncodePodSingleDevice(device.PodSingleDevice{{test.allocation}})
+			runtimeInfo, err := json.Marshal([]RuntimeInfo{test.runtimeInfo})
+			if err != nil {
+				t.Fatal(err)
+			}
+			cleanupRegistration := setupInRequestDevices(commonWord)
+			_, _, cleanupClient := setupAllocateEnv("test-node", "hami-pod", "default", 1, map[string]string{
+				toAllocAnno:              encoded,
+				allocAnno:                string(runtimeInfo),
+				VNPUModeAnnotation:       VNPUModeHamiCore,
+				util.BindTimeAnnotations: "2024-01-01T00:00:00Z",
+				util.DeviceBindPhase:     util.DeviceBindAllocating,
+			})
+			t.Cleanup(composeCleanup(cleanupClient, cleanupRegistration))
+
+			ps, _ := hamiTestServer(t)
+			ps.commonWord = commonWord
+			ps.nodeName = "test-node"
+			ps.toAllocDeviceAnno = toAllocAnno
+			ps.allocAnno = allocAnno
+			ps.mgr.(*FakeManager).GenerateResourceRequestsFunc = func(container *v1.Container) (device.ContainerDeviceRequest, error) {
+				if container.Name != "ctr-0" {
+					t.Fatalf("generated request for container %q, want ctr-0", container.Name)
+				}
+				return test.request, nil
+			}
+
+			response, err := ps.Allocate(context.Background(), &v1beta1.AllocateRequest{
+				ContainerRequests: []*v1beta1.ContainerAllocateRequest{{DevicesIds: []string{"card-seven-0"}}},
+			})
+			if test.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), test.wantErr) || response != nil {
+					t.Fatalf("Allocate() = response %v, error %v; want error containing %q", response, err, test.wantErr)
+				}
+				pod, getErr := client.KubeClient.CoreV1().Pods("default").Get(context.Background(), "hami-pod", metav1.GetOptions{})
+				if getErr != nil {
+					t.Fatal(getErr)
+				}
+				if got := pod.Annotations[toAllocAnno]; got != encoded {
+					t.Errorf("failed allocation changed the device annotation to %q, want %q", got, encoded)
+				}
+				if _, statErr := os.Stat(filepath.Join(hostHookPath, "containers")); !os.IsNotExist(statErr) {
+					t.Errorf("failed validation created Hami-core runtime state: stat error %v", statErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(response.ContainerResponses) != 1 {
+				t.Fatalf("got %d container responses, want 1", len(response.ContainerResponses))
+			}
+			envs := response.ContainerResponses[0].Envs
+			if envs["NPU_MEMORY_LIMIT_MB"] != "1024" || envs["NPU_COMPUTE_LIMIT"] != "20" {
+				t.Errorf("Hami-core quotas = memory %q, compute %q; want memory 1024, compute 20", envs["NPU_MEMORY_LIMIT_MB"], envs["NPU_COMPUTE_LIMIT"])
+			}
+		})
+	}
+}
 
 func TestHamiCoreAllocateQuotaValidation(t *testing.T) {
 	maxMemoryMiB := int64(math.MaxUint64 / (1024 * 1024))
