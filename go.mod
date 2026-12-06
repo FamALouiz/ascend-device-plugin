@@ -1,6 +1,6 @@
 module github.com/Project-HAMi/ascend-device-plugin
 
-go 1.26.2
+go 1.27.4
 
 require (
 	ascend-common v0.0.0
