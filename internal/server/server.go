@@ -430,19 +430,21 @@ func (ps *PluginServer) Allocate(ctx context.Context, reqs *v1beta1.AllocateRequ
 			return nil, fmt.Errorf("device number not matched: annotation has %d, request has %d", len(containerDevs), len(req.DevicesIds))
 		}
 
-		request, err := ps.mgr.GenerateResourceRequests(container)
-		if err != nil {
-			return nil, fmt.Errorf("generate resource request for container %s: %w", container.Name, err)
-		}
-		cardMemory := func(uuid string) (int64, bool) {
-			dev := ps.mgr.GetDeviceByUUID(uuid)
-			if dev == nil {
-				return 0, false
+		if !podUsesENPU(pod) {
+			request, err := ps.mgr.GenerateResourceRequests(container)
+			if err != nil {
+				return nil, fmt.Errorf("generate resource request for container %s: %w", container.Name, err)
 			}
-			return dev.Memory, true
-		}
-		if err := device.ValidateContainerAllocation(container.Name, request, containerDevs, cardMemory, device.CoresInRequestUnits); err != nil {
-			return nil, fmt.Errorf("validate allocation for container %s: %w", container.Name, err)
+			cardMemory := func(uuid string) (int64, bool) {
+				dev := ps.mgr.GetDeviceByUUID(uuid)
+				if dev == nil {
+					return 0, false
+				}
+				return dev.Memory, true
+			}
+			if err := device.ValidateContainerAllocation(container.Name, request, containerDevs, cardMemory, device.CoresInRequestUnits); err != nil {
+				return nil, fmt.Errorf("validate allocation for container %s: %w", container.Name, err)
+			}
 		}
 
 		resp, err := ps.buildContainerAllocateResponse(pod, container.Name, containerDevs, rtInfoLookup)

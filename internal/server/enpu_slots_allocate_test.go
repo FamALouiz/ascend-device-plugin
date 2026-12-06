@@ -35,6 +35,7 @@ func TestAllocateENPUSlotsFollowSelectedPhysicalDevice(t *testing.T) {
 	t.Cleanup(setupInRequestDevices(testCommonWord))
 
 	selected := &manager.Device{UUID: "selected-die", PhyID: 5, Memory: 65536}
+	requestGenerationCalls := 0
 	ps := &PluginServer{
 		commonWord:        testCommonWord,
 		nodeName:          "test-node",
@@ -47,6 +48,10 @@ func TestAllocateENPUSlotsFollowSelectedPhysicalDevice(t *testing.T) {
 					return selected
 				}
 				return nil
+			},
+			GenerateResourceRequestsFunc: func(*v1.Container) (device.ContainerDeviceRequest, error) {
+				requestGenerationCalls++
+				return device.ContainerDeviceRequest{}, fmt.Errorf("unexpected ENPU request generation")
 			},
 		},
 	}
@@ -120,5 +125,8 @@ func TestAllocateENPUSlotsFollowSelectedPhysicalDevice(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+	}
+	if requestGenerationCalls != 0 {
+		t.Errorf("generated container requests %d times for ENPU allocations, want no calls before ENPU mapping is defined", requestGenerationCalls)
 	}
 }
