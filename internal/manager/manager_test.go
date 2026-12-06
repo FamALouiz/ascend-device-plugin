@@ -27,8 +27,47 @@ import (
 	"ascend-common/devmanager/common"
 	"ascend-common/devmanager/dcmi"
 
+	"github.com/Project-HAMi/HAMi/pkg/device"
 	"github.com/Project-HAMi/ascend-device-plugin/internal"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 )
+
+func TestGenerateResourceRequestsUsesConfiguredAscendResourceNames(t *testing.T) {
+	am := &AscendManager{
+		config: internal.VNPUConfig{
+			CommonWord:         "Ascend910B3",
+			ResourceName:       "huawei.com/Ascend910B3",
+			ResourceMemoryName: "huawei.com/Ascend910B3-memory",
+			ResourceCoreName:   "huawei.com/Ascend910B3-core",
+			MemoryFactor:       2,
+		},
+	}
+	container := &corev1.Container{
+		Name: "worker",
+		Resources: corev1.ResourceRequirements{
+			Limits: corev1.ResourceList{
+				corev1.ResourceName("huawei.com/Ascend910B3"):        resource.MustParse("1"),
+				corev1.ResourceName("huawei.com/Ascend910B3-memory"): resource.MustParse("1024"),
+				corev1.ResourceName("huawei.com/Ascend910B3-core"):   resource.MustParse("25"),
+			},
+		},
+	}
+
+	got, err := am.GenerateResourceRequests(container)
+	if err != nil {
+		t.Fatalf("GenerateResourceRequests() error = %v", err)
+	}
+	want := device.ContainerDeviceRequest{
+		Nums:     1,
+		Type:     "Ascend910B3",
+		Memreq:   2048,
+		Coresreq: 25,
+	}
+	if got != want {
+		t.Errorf("GenerateResourceRequests() = %+v, want %+v", got, want)
+	}
+}
 
 // TestVDeviceCount verifies that VDeviceCount honors a per-node override
 // (nodeConfig.VDeviceCount) and otherwise falls back to the global default.

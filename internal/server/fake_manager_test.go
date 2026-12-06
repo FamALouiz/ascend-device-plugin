@@ -17,26 +17,29 @@
 package server
 
 import (
+	"github.com/Project-HAMi/HAMi/pkg/device"
 	"github.com/Project-HAMi/ascend-device-plugin/internal/manager"
+	v1 "k8s.io/api/core/v1"
 )
 
 // FakeManager implements manager.Manager for testing.
 // Each method delegates to the corresponding Func field if set;
 // otherwise it returns a zero value.
 type FakeManager struct {
-	CommonWordFunc           func() string
-	ResourceNameFunc         func() string
-	VDeviceCountFunc         func() int
-	UpdateDeviceFunc         func() error
-	GetDevicesFunc           func() []*manager.Device
-	GetDeviceByUUIDFunc      func(UUID string) *manager.Device
-	GetUnHealthIDsFunc       func() []int32
-	ListVirtualDevicesFunc   func(logicID int32) ([]manager.VirtualDevice, error)
-	DestroyVirtualDeviceFunc func(logicID int32, vdevID uint32) error
-	IsHamiVnpuCoreFunc       func() bool
-	IsEnpuFunc               func() bool
-	DeviceCoreScalingFunc    func() float64
-	IsDeviceInUseFunc        func(logicID int32) (bool, error)
+	CommonWordFunc               func() string
+	ResourceNameFunc             func() string
+	GenerateResourceRequestsFunc func(container *v1.Container) (device.ContainerDeviceRequest, error)
+	VDeviceCountFunc             func() int
+	UpdateDeviceFunc             func() error
+	GetDevicesFunc               func() []*manager.Device
+	GetDeviceByUUIDFunc          func(UUID string) *manager.Device
+	GetUnHealthIDsFunc           func() []int32
+	ListVirtualDevicesFunc       func(logicID int32) ([]manager.VirtualDevice, error)
+	DestroyVirtualDeviceFunc     func(logicID int32, vdevID uint32) error
+	IsHamiVnpuCoreFunc           func() bool
+	IsEnpuFunc                   func() bool
+	DeviceCoreScalingFunc        func() float64
+	IsDeviceInUseFunc            func(logicID int32) (bool, error)
 }
 
 func (f *FakeManager) CommonWord() string {
@@ -51,6 +54,13 @@ func (f *FakeManager) ResourceName() string {
 		return f.ResourceNameFunc()
 	}
 	return ""
+}
+
+func (f *FakeManager) GenerateResourceRequests(container *v1.Container) (device.ContainerDeviceRequest, error) {
+	if f.GenerateResourceRequestsFunc != nil {
+		return f.GenerateResourceRequestsFunc(container)
+	}
+	return device.ContainerDeviceRequest{}, nil
 }
 
 func (f *FakeManager) VDeviceCount() int {
