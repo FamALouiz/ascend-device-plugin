@@ -28,6 +28,7 @@ import (
 
 	"google.golang.org/grpc/grpclog"
 	v1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/kubelet/pkg/apis/deviceplugin/v1beta1"
@@ -96,6 +97,11 @@ func setupFakeClient(pods []*v1.Pod, nodes []*v1.Node) CleanupFunc {
 // both along with a cleanup function.
 func setupAllocateEnv(nodeName, podName, podNamespace string, numContainers int, podAnnotations map[string]string) (*v1.Node, *v1.Pod, CleanupFunc) {
 	lockValue := fmt.Sprintf("2024-01-01T00:00:00Z,%s,%s", podNamespace, podName)
+	annotations := make(map[string]string, len(podAnnotations)+1)
+	for key, value := range podAnnotations {
+		annotations[key] = value
+	}
+	annotations[util.AssignedNodeAnnotations] = nodeName
 	node := &v1.Node{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: nodeName,
@@ -112,7 +118,7 @@ func setupAllocateEnv(nodeName, podName, podNamespace string, numContainers int,
 		ObjectMeta: metav1.ObjectMeta{
 			Name:        podName,
 			Namespace:   podNamespace,
-			Annotations: podAnnotations,
+			Annotations: annotations,
 		},
 		Spec: v1.PodSpec{
 			NodeName:   nodeName,
@@ -430,6 +436,95 @@ func TestAllocate(t *testing.T) {
 				if _, hasLock := updatedNode.Annotations[nodelock.NodeLockKey]; hasLock {
 					t.Fatal("node lock should have been released")
 				}
+			}
+		})
+	}
+}
+
+func TestAllocateRejectsContainerOverAllocation(t *testing.T) {
+	tests := []struct {
+		name        string
+		allocation  device.ContainerDevice
+		request     device.ContainerDeviceRequest
+		cardMemory  int64
+		wantErrPart string
+	}{
+		{
+			name:        "memory exceeds absolute request",
+			allocation:  cd("uuid1", testCommonWord, 1025, 0),
+			request:     device.ContainerDeviceRequest{Memreq: 1024},
+			cardMemory:  4096,
+			wantErrPart: "allocated 1025 MB",
+		},
+		{
+			name:       "memory exceeds percentage request",
+			allocation: cd("uuid1", testCommonWord, 1025, 0),
+			request: device.ContainerDeviceRequest{
+				MemPercentagereq: 25,
+			},
+			cardMemory:  4096,
+			wantErrPart: "allocated 1025 MB",
+		},
+		{
+			name:        "cores exceed request",
+			allocation:  cd("uuid1", testCommonWord, 1024, 25),
+			request:     device.ContainerDeviceRequest{Memreq: 1024, Coresreq: 20},
+			cardMemory:  4096,
+			wantErrPart: "allocated 25%",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			toAllocAnno := "hami.io/Ascend910-devices-to-allocate"
+			allocAnno := "huawei.com/Ascend910"
+			encoded := device.EncodePodSingleDevice(device.PodSingleDevice{{tc.allocation}})
+			rtInfo, err := json.Marshal([]ascend.RuntimeInfo{{UUID: "uuid1", Temp: "vir01"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			annotations := map[string]string{
+				toAllocAnno:              encoded,
+				allocAnno:                string(rtInfo),
+				util.BindTimeAnnotations: "2024-01-01T00:00:00Z",
+				util.DeviceBindPhase:     util.DeviceBindAllocating,
+			}
+
+			cleanupInRequestDevices := setupInRequestDevices(testCommonWord)
+			_, pod, cleanupClient := setupAllocateEnv("test-node", "test-pod", "default", 1, annotations)
+			t.Cleanup(composeCleanup(cleanupClient, cleanupInRequestDevices))
+
+			pod.Spec.Containers[0].Resources.Limits = v1.ResourceList{
+				v1.ResourceName("huawei.com/Ascend910"):        resource.MustParse("1"),
+				v1.ResourceName("huawei.com/Ascend910-memory"): resource.MustParse("1024"),
+			}
+			if _, err := client.KubeClient.CoreV1().Pods("default").Update(context.Background(), pod, metav1.UpdateOptions{}); err != nil {
+				t.Fatalf("update pod container resources: %v", err)
+			}
+
+			ps := &PluginServer{
+				commonWord:        testCommonWord,
+				nodeName:          "test-node",
+				toAllocDeviceAnno: toAllocAnno,
+				allocAnno:         allocAnno,
+				mgr: &FakeManager{
+					GetDeviceByUUIDFunc: func(uuid string) *manager.Device {
+						return &manager.Device{UUID: uuid, PhyID: 3, Memory: tc.cardMemory}
+					},
+					GenerateResourceRequestsFunc: func(container *v1.Container) (device.ContainerDeviceRequest, error) {
+						if container.Name != "ctr-0" {
+							t.Fatalf("request generated for container %q, want ctr-0", container.Name)
+						}
+						return tc.request, nil
+					},
+				},
+			}
+
+			_, err = ps.Allocate(context.Background(), &v1beta1.AllocateRequest{
+				ContainerRequests: []*v1beta1.ContainerAllocateRequest{{DevicesIds: []string{"uuid1-0"}}},
+			})
+			if err == nil || !strings.Contains(err.Error(), tc.wantErrPart) {
+				t.Fatalf("Allocate() error = %v, want it to contain %q", err, tc.wantErrPart)
 			}
 		})
 	}

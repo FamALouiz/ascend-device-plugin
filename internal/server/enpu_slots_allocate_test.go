@@ -69,6 +69,7 @@ func TestAllocateENPUSlotsFollowSelectedPhysicalDevice(t *testing.T) {
 		pod.UID = types.UID(fmt.Sprintf("pod-uid-%d", i))
 		pod.Annotations = map[string]string{
 			VNPUModeAnnotation:                    VNPUModeENPU,
+			util.AssignedNodeAnnotations:          ps.nodeName,
 			ps.toAllocDeviceAnno:                  devices,
 			ps.allocAnno:                          string(runtimeInfo),
 			util.BindTimeAnnotations:              "2024-01-01T00:00:00Z",

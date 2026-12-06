@@ -827,7 +827,13 @@ func TestPopNextContainerDevices(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, _, err := ps.popNextContainerDevices(&v1.Pod{}, tc.podSingleDev)
+			containers := make([]v1.Container, len(tc.podSingleDev))
+			for i := range containers {
+				containers[i].Name = fmt.Sprintf("ctr-%d", i)
+			}
+			got, container, err := ps.popNextContainerDevices(&v1.Pod{
+				Spec: v1.PodSpec{Containers: containers},
+			}, tc.podSingleDev)
 
 			if tc.wantErr != "" {
 				if err == nil {
@@ -840,6 +846,9 @@ func TestPopNextContainerDevices(t *testing.T) {
 			}
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
+			}
+			if len(got) > 0 && container == nil {
+				t.Fatal("expected matched container for non-empty allocation")
 			}
 
 			if tc.want.firstUUID != "" {
@@ -1233,6 +1242,13 @@ func TestPopNextContainerDevices_AfterDecode(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{
 			Annotations: map[string]string{
 				"hami.io/Ascend910-devices-to-allocate": input,
+			},
+		},
+		Spec: v1.PodSpec{
+			Containers: []v1.Container{
+				{Name: "ctr-0"},
+				{Name: "ctr-1"},
+				{Name: "ctr-2"},
 			},
 		},
 	}
