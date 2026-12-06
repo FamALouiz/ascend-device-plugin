@@ -135,9 +135,9 @@ func (ps *PluginServer) registerHAMi() error {
 		device := &device.DeviceInfo{
 			Index:   uint(index),
 			ID:      dev.UUID,
-			Count:   int32(ps.mgr.VDeviceCount()),
-			Devmem:  int32(dev.Memory),
-			Devcore: devcore,
+			Count:   int64(ps.mgr.VDeviceCount()),
+			Devmem:  dev.Memory,
+			Devcore: int64(devcore),
 			Type:    ps.mgr.CommonWord(),
 			Numa:    0,
 			Health:  dev.Health,
